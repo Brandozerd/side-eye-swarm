@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html>
+<body style = "margin:0; background: black;">
+    <canvas id = "c"></canvas>
+    <script>
+        const canvas = document.getElementById("c");
+        const ctx = canvas.getContext("2d");
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+
+        const target = { x: canvas.width / 2, y: canvas.height / 2};
+
+        window.addEventListener("mousemove", (e) => {
+            target.x = e.clientX;
+            target.y = e.clientY;
+        });
+
+        const bots = [];
+        for(let i = 0; i < 500; i++){
+            bots.push({
+                x: Math.random() * canvas.width,
+                y: Math.random() * canvas.height,
+                vx: Math.random() * 2 - 1,
+                vy: Math.random() * 2 - 1
+            });
+        }
+        const MAX_SPEED = 4;
+        const PULL = 0.02;
+
+        function draw() {
+            ctx.fillStiyle = "rgba(0, 0, 0, 0.2)";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = "cyan";
+            for(const b of bots){
+                const dx = target.x - b.x;
+                const dy = target.y - b.y;
+               b.vx += dx * PULL * 0.1;
+               b.vy += dy * PULL * 0.1;
+
+               b.vx += Math.random() * 0.6 - 0.3;
+               b.vy += Math.random() * 0.6 - 0.3;
+
+               const speed = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
+               if(speed > MAX_SPEED){
+                b.vx = (b.vx / speed) * MAX_SPEED;
+                b.vy = (b.vy / speed) * MAX_SPEED;
+               }
+                b.x += b.vx;
+                b.y += b.vy;
+                ctx.fillRect(b.x, b.y, 3, 3);
+            }
+            requestAnimationFrame(draw);
+        }
+        draw();
+    </script>
+</body>
+</html>
