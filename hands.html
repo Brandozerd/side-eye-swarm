@@ -31,8 +31,10 @@ const vision = await FilesetResolver.forVisionTasks(
 );
 const hands = await HandLandmarker.createFromOptions(vision,{
     baseOptions: {
-        modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
+        modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+        delegate: "CPU"
     },
+    
     runningMode: "VIDEO",
     numHands: 2
 });
@@ -40,31 +42,68 @@ const hands = await HandLandmarker.createFromOptions(vision,{
 // turns on the webcam
 status("model loaded, asking for camera...");
 video.srcObject = await
-navigator.mediaDevices.getUserMedia({ video: true });
+navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480} });
+
 await video.play();
+
+const BONES = [
+    [0, 1], [1, 2], [2, 3], [3, 4], //thumb
+    [0, 5], [5, 6], [6, 7], [7, 8], //index
+    [5, 9], [9, 10], [10, 11], [11, 12], //middle
+    [9, 13], [13, 14], [14, 15], [15, 16], //ring
+    [13, 17], [0, 17], [17, 18], [18, 19], [19, 20] //pinty + palm
+];
+let lastVideoTime = -1;
+let result = { landmarks: [] };
 
 // every frame: find hands and draw their points 
 function loop(){
-    ctx.fillStyle = "black";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+   if(video.readyState >= 2 && video.currentTime !== lastVideoTime){
+    lastVideoTime = video.currentTime;
+    result = hands.detectForVideo(video, performance.now());
+   }
+   ctx.save();
+   ctx.translate(canvas.width, 0);
+   ctx.scale(-1, 1);
+   ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+   ctx.restore();
 
-    const result = hands.detectForVideo(video, performance.now());
+   // dim a bit
+   ctx.fillStyle = "rgba(0, 0, 0, 0.3)";
+   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    ctx.fillStyle = "cyan";
-    for(const hand of result.landmarks){
-        for(const p of hand) {
-            const x = (1-p.x) * canvas.width;
-            const y = p.y * canvas.height;
-            ctx.beginPath();
-            ctx.arc(x, y, 6, 0, Math.PI * 2);
-            ctx.fill();
-        }
+   for(const hand of result.landmarks){
+    // all 21 postions into the scren
+    const pts = hand.map(p => ({
+        x: (1 - p.x) * canvas.width, 
+        y: p.y * canvas.height
+    }));
+
+    // draws the bones
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 3;
+    for( const [a, b] of BONES){
+        ctx.beginPath();
+        ctx.moveTo(pts[a].x, pts[a].y);
+        ctx.lineTo(pts[b].x, pts[b].y);
+        ctx.stroke();
     }
-    ctx.fillStyle = "white";
-    ctx.font = "16px monospace";
-    ctx.fillText("hands foumd: " + result.landmarks.length, 20, 30);
+    // draw the points with numbers
+    ctx.font = "12px monospace";
+    pts.forEach((p, i) => {
+        ctx.fillStyle = "cyan";
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "yellow";
+        ctx.fillText(i, p.x + 8, p.y - 8);
+    });
+   }
+   ctx.fillStyle = "white";
+   ctx.font = "16px monospace";
+   ctx.fillText("hands found: " + result.landmarks.length, 20, 30);
 
-    requestAnimationFrame(loop);
+   requestAnimationFrame(loop);
 }
 loop();
 </script>
