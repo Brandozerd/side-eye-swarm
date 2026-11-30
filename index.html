@@ -23,7 +23,7 @@
 
      // ----------bots--------
      const SPREAD = 120;
-     const NUM_BOTS = 1500;
+     const NUM_BOTS = 3000;
      const bots =[];
      for(let i = 0; i < NUM_BOTS; i++){
         const angle = Math.random() * Math.PI * 2;
@@ -67,7 +67,8 @@
 
         // give each bot a spot (bots share if there are more bots than spots)
         for( let i = 0; i < bots.length; i++){
-            const p = points.length > 0 ? points[i % points.length] : { x: off.width / 2, y: off.height / 2};
+            const idx = Math.floor(i * points.length / bots.length) % Math.max(points.length, 1);
+            const p = points.length > 0 ? points[idx] : { x: off.width / 2, y: off.height / 2};
             bots[i].wx = p.x;
             bots[i].wy = p.y;
         }
@@ -76,21 +77,22 @@
 
      //-----------keys----------
      window.addEventListener("keydown", (e) => {
-        if(e.key === "1"){mode = "cloud"; return; }
-        if(e.key === "2"){mode = "condensed"; return; }
-        if(e.key === "3"){mode = "word"; return; }
-
         if(mode === "word"){
             if(e.key === "Backspace"){
-                word = word.slice(0, -1);
-                buildWordTargets();
-            } 
-            else if(/^[a-zA-Z ]$/.test(e.key) && word.length < 12){
-                word+= e.key.toUpperCase();
+                word = word.slice(o, -1);
                 buildWordTargets();
             }
+            else if(e.key.length === 1 && word.length < 16){
+                word += e.key.toUpperCase();
+                buildWordTargets();
+            }
+            return;
         }
+        if(e.key === "1") mode = "cloud";
+        if(e.key === "2") mode = "condensed";
+        if(e.key === "3") mode = "word";
      });
+     
 
      //-------la physics-------
      const MAX_SPEED = 15;
@@ -144,9 +146,10 @@
      ctx.globalCompositeOperation = "source-over";
      ctx.fillStyle = "white";
      ctx.font = "16px monospace";
-     let label = "mode: " + mode + "  [1] cloud  [2] condensed  [3] word";
+     
+     let label = "node: " + mode + "  [1] cloud  [2] condensed   [3] word";
 
-     if(mode === "word") label += "  type to edit: " + word;
+     if(mode === "word") label = "mode: word (type anything, Bakc to delete, esc to exit): " + word;
      ctx.fillText(label, 20, 30);
 
      requestAnimationFrame(draw);
