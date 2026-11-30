@@ -14,7 +14,7 @@
             target.x = e.clientX;
             target.y = e.clientY;
         });
-
+        const SPREAD = 120;
         const bots = [];
         for(let i = 0; i < 500; i++){
             bots.push({
@@ -33,8 +33,8 @@
             ctx.fillRect(0, 0, canvas.width, canvas.height);
             ctx.fillStyle = "cyan";
             for(const b of bots){
-                const dx = target.x - b.x;
-                const dy = target.y - b.y;
+               const dx = target.x - b.x;
+               const dy = target.y - b.y;
                b.vx += dx * PULL * 0.1;
                b.vy += dy * PULL * 0.1;
 
