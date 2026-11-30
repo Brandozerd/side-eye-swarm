@@ -78,8 +78,9 @@
      //-----------keys----------
      window.addEventListener("keydown", (e) => {
         if(mode === "word"){
+            if(e.key === "Escape"){ mode = "cloud"; return;}
             if(e.key === "Backspace"){
-                word = word.slice(o, -1);
+                word = word.slice(0, -1);
                 buildWordTargets();
             }
             else if(e.key.length === 1 && word.length < 16){
