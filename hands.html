@@ -29,15 +29,26 @@ status("loading hand model...");
 const vision = await FilesetResolver.forVisionTasks(
 "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
 );
-const hands = await HandLandmarker.createFromOptions(vision,{
-    baseOptions: {
-        modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
-        delegate: "CPU"
-    },
-    
-    runningMode: "VIDEO",
-    numHands: 2
-});
+async function makeHands(delegate) {
+    return HandLandmarker.createFromOptions(vision, {
+        baseOptions: {
+            modelAssetPath:
+        "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+        delegate: delegate
+        },
+        runningMode: "VIDEO",
+        numHands: 4
+    });
+}
+
+let hands;
+let usingGPU = true;
+try{
+    hands = await makeHands("GPU");
+} catch (err) {
+    usingGPU = false;
+    hands = await makeHands("CPU");
+}
 
 // turns on the webcam
 status("model loaded, asking for camera...");
@@ -101,7 +112,7 @@ function loop(){
    }
    ctx.fillStyle = "white";
    ctx.font = "16px monospace";
-   ctx.fillText("hands found: " + result.landmarks.length, 20, 30);
+   ctx.fillText("hands found: " + result.landmarks.length + "(" + (usingGPU ? "GPU" : "CPU") + ")", 20, 30);
 
    requestAnimationFrame(loop);
 }
