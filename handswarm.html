@@ -39,7 +39,9 @@
             ox: Math.cos(angle) * dist,
             oy: Math.sin(angle) * dist,
             wx: 0, // bots spot in the word
-            wy: 0
+            wy: 0,
+            bone: i % 21, // bones
+            f: Math.random()
         });
      }
 
@@ -95,6 +97,7 @@
         if(e.key === "1") mode = "cloud";
         if(e.key === "2") mode = "condensed";
         if(e.key === "3") mode = "word";
+        if(e.key === "4") mode = "mirror";
      });
 
      // ---------- hand tracking ----------
@@ -102,6 +105,15 @@
      const PINCH_END = 0.35;
      const SMOOTHING = 0.5;
      const GRACE_MS = 300;
+
+     const BONES = [
+        [0, 1], [1, 2], [2, 3], [3, 4], // thumb 
+        [0, 5], [5, 6], [6, 7], [7, 8], // index
+        [5, 9], [9, 10], [10, 11], [11, 12], // middle
+        [9, 13], [13, 14], [14, 15], [15, 16], //ring
+        [13, 17], [0, 17], [17, 18], [18, 19], [19, 20] // pinky + palm
+
+     ];
 
      let hands = null;
      let tracked = [];
@@ -196,6 +208,12 @@
             tx = b.wx;
             ty = b.wy;
         }
+        else if(mode === "mirror" && tracked.length > 0){
+            const hand = tracked[0].pts;
+            const [s, e] = BONES[b.bone];
+            tx = hand[s].x + (hand[e].x - hand[s].x) * b.f;
+            ty = hand[s].y + (hand[e].y - hand[s].y) * b.f;
+        }
         else{
             tx = pointer.x + b.ox * scale;
             ty = pointer.y + b.oy * scale;
@@ -228,7 +246,7 @@
      ctx.fillStyle = "white";
      ctx.font = "16px monospace";
 
-     let label = "mode: " + mode + "  [1] cloud  [2] condensed   [3] word";
+     let label = "mode: " + mode + "  [1] cloud  [2] condensed   [3] word  [4] hand mirror";
 
      if(mode === "word") label = "mode: word (type anything, Backspace to delete, Esc to exit): " + word;
      ctx.fillText(label + "   |   " + handsStatus + (pinching ? "   PINCH" : ""), 20, 30);
