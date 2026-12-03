@@ -42,7 +42,8 @@
             wx: 0, // bots spot in the word
             wy: 0,
             bone: i % 21,        // which of the 21 bones this bot belongs to
-            f: Math.random()     // how far along that bone (0 = start, 1 = end)
+            f: Math.random(),    // how far along that bone (0 = start, 1 = end)
+            side: Math.floor(i / 21) % 2   // 0 = first hand, 1 = second hand
         });
      }
 
@@ -152,6 +153,17 @@
      }
      initHands().catch(err => { handsStatus = "hand tracking off: " + err;});
 
+     // is this finger straight? (tip farther from the wrist than its middle joint)
+     function fingerUp(p, tip, joint){
+        const w = p[0];
+        return Math.hypot(p[tip].x - w.x, p[tip].y - w.y) >
+               Math.hypot(p[joint].x - w.x, p[joint].y - w.y) * 1.1;
+     }
+     // pointing = index up, middle + ring + pinky down
+     function isPointing(p){
+        return fingerUp(p, 8, 6) && !fingerUp(p, 12, 10) && !fingerUp(p, 16, 14) && !fingerUp(p, 20, 18);
+     }
+
      // runs every frame: find hands, smooth them, check for a pinch
      function updateHands(now){
         if(!hands || video.readyState < 2 || video.currentTime === lastVideoTime) return;
@@ -177,6 +189,7 @@
             const ratio = pinchDist / handSize;
             if(!t.pinching && ratio < PINCH_START) t.pinching = true;
             if(t.pinching && ratio > PINCH_END) t.pinching = false;
+            t.pointing = isPointing(p);
         });
         tracked = tracked.filter(t => t && now - t.lastSeen < GRACE_MS);
      }
@@ -190,12 +203,30 @@
      const MIRROR_MAX_SPEED = 40;
      const MIRROR_PULL = 0.3;
      const MIRROR_FRICTION = 0.75;
+     const TRANSFER_RATE = 15;   // particles moved per frame while pointing (used next step)
 
      function draw(){
         // hands: index fingertip = pointer (mouse if no hand), pinch = condense
         updateHands(performance.now());
         const pointer = tracked.length > 0 ? tracked[0].pts[8] : target;
         const pinching = tracked.some(t => t.pinching);
+        let transferText = "";
+        if(mirrorOn && tracked.length >= 2){
+            const from = tracked[0].pointing ? 0: tracked[1].pointing ? 1 : -1;
+            if(from !== -1){
+                const to = 1 - from;
+                let moved = 0;
+                for(const b of bots){
+                    if(moved >= TRANSFER_RATE)break;
+                    if(b.side % 2 === from){
+                        b.side = to;
+                        moved++;
+                    }
+                }
+                transferText = moved > 0 ? "  TRANSFER " + (from + 1) + " -> " + (to + 1)
+                : "  hand " + (from + 1) + " is empty"; 
+            }
+        }
 
         ctx.globalCompositeOperation = "source-over";
         ctx.fillStyle = "rgba(0, 0, 0, 0.2)";
@@ -221,7 +252,7 @@
             ty = b.wy;
         }
         else if(mirrorOn){
-            const hand = tracked[0].pts;
+            const hand = tracked[b.side % tracked.length].pts;
             const [s, e] = BONES[b.bone];
             tx = hand[s].x + (hand[e].x - hand[s].x) * b.f;
             ty = hand[s].y + (hand[e].y - hand[s].y) * b.f;
