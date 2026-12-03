@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html>
+<body style="margin:0; background:black; overflow:hidden;">
+    <video id="video" autoplay playsinline muted style="display:none;"></video>
+    <canvas id="c"></canvas>
+    <script type="module">
+    import { HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+        const canvas = document.getElementById("c");
+        const ctx = canvas.getContext("2d");
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        const video = document.getElementById("video");
+
+        // ----------settings------------
+        let mode = "cloud";
+        let word = "HELLO";
+        let scale = 1;
+        //-----------pointer--------------
+
+        const target = { x: canvas.width / 2, y: canvas.height / 2};
+        window.addEventListener("mousemove", (e) => {
+            target.x = e.clientX;
+            target.y = e.clientY;
+        });
+
+
+     // ----------bots--------
+     const SPREAD = 120;
+     const NUM_BOTS = 3000;
+     const bots =[];
+     for(let i = 0; i < NUM_BOTS; i++){
+        const angle = Math.random() * Math.PI * 2;
+        const dist = Math.sqrt(Math.random()) * SPREAD;
+        bots.push({
+            x: Math.random() * canvas.width,
+            y: Math.random() * canvas.height,
+            vx: 0,
+            vy: 0,
+            ox: Math.cos(angle) * dist,
+            oy: Math.sin(angle) * dist,
+            wx: 0, // bots spot in the word
+            wy: 0
+        });
+     }
+
+     // ------------ word targets=-----------
+     const GAP = 6;
+     function buildWordTargets() {
+        const off =
+        document.createElement("canvas");
+        off.width = canvas.width;
+        off.height = canvas.height;
+        const octx = off.getContext("2d");
+        const fontSize = Math.min(200, canvas.width / (word.length * 0.7 + 1));
+        octx.fillStyle = "white";
+        octx.font = "bold " + fontSize + "px sans-serif";
+        octx.textAlign = "center";
+        octx.textBaseline = "middle";
+        octx.fillText(word, off.width / 2, off.height / 2);
+
+        // reads the pixels and keep the the white ones
+        const data = octx.getImageData(0, 0, off.width, off.height).data;
+        const points = [];
+        for(let y = 0; y < off.height; y += GAP){
+            for(let x = 0; x < off.width; x += GAP){
+                const alpha = data [(y * off.width + x) * 4 +3];
+                if(alpha > 128) points.push({x: x, y: y});
+            }
+        }
+
+        // give each bot a spot (bots share if there are more bots than spots)
+        for( let i = 0; i < bots.length; i++){
+            const idx = Math.floor(i * points.length / bots.length) % Math.max(points.length, 1);
+            const p = points.length > 0 ? points[idx] : { x: off.width / 2, y: off.height / 2};
+            bots[i].wx = p.x;
+            bots[i].wy = p.y;
+        }
+     }
+     buildWordTargets();
+
+     //-----------keys----------
+     window.addEventListener("keydown", (e) => {
+        if(mode === "word"){
+            if(e.key === "Escape"){ mode = "cloud"; return;}
+            if(e.key === "Backspace"){
+                word = word.slice(0, -1);
+                buildWordTargets();
+            }
+            else if(e.key.length === 1 && word.length < 16){
+                word += e.key.toUpperCase();
+                buildWordTargets();
+            }
+            return;
+        }
+        if(e.key === "1") mode = "cloud";
+        if(e.key === "2") mode = "condensed";
+        if(e.key === "3") mode = "word";
+     });
+
+     // ---------- hand tracking ----------
+     const PINCH_START = 0.25;
+     const PINCH_END = 0.35;
+     const SMOOTHING = 0.5;
+     const GRACE_MS = 300;
+
+     let hands = null;
+     let tracked = [];
+     let lastVideoTime = -1;
+     let handsStatus = "loading hand model...";
+
+     async function initHands() {
+        const vision = await FilesetResolver.forVisionTasks(
+            "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+        );
+        const opts = (delegate) => ({
+            baseOptions: {
+                modelAssetPath:
+                "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+                delegate: delegate
+            },
+            runningMode: "VIDEO",
+            numHands: 2,
+            minHandDetectionConfidence: 0.3,
+            minHandPresenceConfidence: 0.3,
+            minTrackingConfidence: 0.3
+        });
+        // try the fast GPU first, fall back to the CPU
+        try{
+            hands = await HandLandmarker.createFromOptions(vision, opts("GPU"));
+            handsStatus = "hands: GPU";
+        }
+        catch(err){
+            hands = await HandLandmarker.createFromOptions(vision, opts("CPU"));
+            handsStatus = "hands: CPU";
+        }
+        video.srcObject = await navigator.mediaDevices.getUserMedia({
+            video: { width: 640, height: 480, frameRate: {ideal: 60}}
+        });
+        await video.play();
+     }
+     initHands().catch(err => { handsStatus = "hand tracking off: " + err;});
+
+     // runs every frame: find hands, smooth them, check for a pinch
+     function updateHands(now){
+        if(!hands || video.readyState < 2 || video.currentTime === lastVideoTime) return;
+        lastVideoTime = video.currentTime;
+        const result = hands.detectForVideo(video, now);
+
+        result.landmarks.forEach((hand, h) => {
+            const raw = hand.map(p => ({ x: (1 - p.x) * canvas.width, y: p.y * canvas.height }));
+            if(!tracked[h]){
+                tracked[h] = { pts: raw, lastSeen: now, pinching: false};
+            }
+            else{
+                tracked[h].pts = tracked[h].pts.map((old, i) => ({
+                    x: old.x + (raw[i].x - old.x) * SMOOTHING,
+                    y: old.y + (raw[i].y - old.y) * SMOOTHING
+                }));
+                tracked[h].lastSeen = now;
+            }
+            const t = tracked[h];
+            const p = t.pts;
+            const pinchDist = Math.hypot(p[4].x - p[8].x, p[4].y - p[8].y);
+            const handSize = Math.hypot(p[0].x - p[9].x, p[0].y - p[9].y) || 1;
+            const ratio = pinchDist / handSize;
+            if(!t.pinching && ratio < PINCH_START) t.pinching = true;
+            if(t.pinching && ratio > PINCH_END) t.pinching = false;
+        });
+        tracked = tracked.filter(t => t && now - t.lastSeen < GRACE_MS);
+     }
+
+     //-------la physics-------
+     const MAX_SPEED = 15;
+     const PULL = 0.08;
+     const FRICTION = 0.85;
+
+     function draw(){
+        // hands: index fingertip = pointer (mouse if no hand), pinch = condense
+        updateHands(performance.now());
+        const pointer = tracked.length > 0 ? tracked[0].pts[8] : target;
+        const pinching = tracked.some(t => t.pinching);
+
+        ctx.globalCompositeOperation = "source-over";
+        ctx.fillStyle = "rgba(0, 0, 0, 0.2)";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.globalCompositeOperation = "lighter";
+
+        const condense = mode === "condensed" || (mode === "cloud" && pinching);
+        const goal = condense ? 0.1 : 1;
+        scale += (goal - scale) * 0.1;
+
+    // picks where the bot wants to go based on mode type
+    for(const b of bots){
+        let tx, ty;
+        if(mode === "word"){
+            tx = b.wx;
+            ty = b.wy;
+        }
+        else{
+            tx = pointer.x + b.ox * scale;
+            ty = pointer.y + b.oy * scale;
+        }
+
+        b.vx += (tx - b.x) * PULL * 0.1;
+        b.vy += (ty - b.y) * PULL * 0.1;
+        b.vx += Math.random() * 0.6 - 0.3;
+         b.vy += Math.random() * 0.6 - 0.3;
+         b.vx *= FRICTION;
+         b.vy *= FRICTION;
+
+         const speed = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
+         if(speed > MAX_SPEED){
+            b.vx = (b.vx / speed) * MAX_SPEED;
+            b.vy = (b.vy / speed) * MAX_SPEED;
+         }
+
+         b.x += b.vx;
+         b.y += b.vy;
+
+         const hue = 200 - Math.min(speed, MAX_SPEED) * 12;
+         ctx.fillStyle = `hsl(${hue}, 100%, 60%)`;
+         ctx.fillRect(b.x, b.y, 2, 2);
+        }
+
+
+     //label
+     ctx.globalCompositeOperation = "source-over";
+     ctx.fillStyle = "white";
+     ctx.font = "16px monospace";
+
+     let label = "mode: " + mode + "  [1] cloud  [2] condensed   [3] word";
+
+     if(mode === "word") label = "mode: word (type anything, Backspace to delete, Esc to exit): " + word;
+     ctx.fillText(label + "   |   " + handsStatus + (pinching ? "   PINCH" : ""), 20, 30);
+
+     requestAnimationFrame(draw);
+    }
+        draw();
+    </script>
+</body>
+</html>
