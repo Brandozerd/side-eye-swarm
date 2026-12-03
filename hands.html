@@ -1,12 +1,11 @@
 <!DOCTYPE html>
 <html>
 <body style="margin:0; background:black; overflow:hidden;">
-<video id ="video" autoplay playsinline
+<video id="video" autoplay playsinline muted
 style="display:none;"></video>
 <canvas id="c"></canvas>
 <script type="module">
-import{ HandLandmarker, FilesetResolver} from 
-"https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+import { HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 
 const canvas = document.getElementById("c");
 const ctx = canvas.getContext("2d");
@@ -22,126 +21,225 @@ function status(msg){
     ctx.fillText(msg, 20, 30);
 }
 window.addEventListener("error", (e) => status("ERROR: " + e.message));
-window.addEventListener("unhandledrejection", (e) => 
-status("ERROR: " + e.reason));
+window.addEventListener("unhandledrejection", (e) => status("ERROR: " + e.reason));
+
+// ------------ load the hand model-----------
 status("loading hand model...");
-// tracking model loading
 const vision = await FilesetResolver.forVisionTasks(
-"https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
 );
-async function makeHands(delegate) {
+
+async function makeHands(delegate){
     return HandLandmarker.createFromOptions(vision, {
         baseOptions: {
             modelAssetPath:
-        "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
-        delegate: delegate
+            "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+            delegate: delegate
         },
         runningMode: "VIDEO",
-        numHands: 4
+        numHands: 4,
+        minHandDetectionConfidence: 0.3,
+        minHandPresenceConfidence: 0.3,
+        minTrackingConfidence: 0.3
     });
 }
-
 let hands;
 let usingGPU = true;
 try{
     hands = await makeHands("GPU");
-} catch (err) {
+}
+catch(err){
     usingGPU = false;
     hands = await makeHands("CPU");
 }
 
-// turns on the webcam
 status("model loaded, asking for camera...");
 video.srcObject = await
-navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480} });
-
+navigator.mediaDevices.getUserMedia({
+    video: { width: 640, height: 480, frameRate: { ideal: 60}}
+});
 await video.play();
 
 const BONES = [
-    [0, 1], [1, 2], [2, 3], [3, 4], //thumb
-    [0, 5], [5, 6], [6, 7], [7, 8], //index
-    [5, 9], [9, 10], [10, 11], [11, 12], //middle
-    [9, 13], [13, 14], [14, 15], [15, 16], //ring
-    [13, 17], [0, 17], [17, 18], [18, 19], [19, 20] //pinty + palm
+    [0, 1], [1, 2], [2, 3], [3, 4],
+    [0, 5], [5, 6], [6, 7], [7, 8],
+    [5, 9], [9, 10], [10, 11], [11, 12],
+    [9, 13], [13, 14], [14, 15], [15, 16],
+    [13, 17], [0, 17], [17, 18], [18, 19], [19, 20]
 ];
-const PINCH_THRESHOLD = 0.25;
+
+// -------- calibration -----------
+const PINCH_START = 0.25;
+const PINCH_END = 0.35;
+const SMOOTHING = 0.5;
+const GRACE_MS = 300;
+
+// ------------ layout -----------
+let layout = "split";
+let splitX = canvas.width / 2;
+let dragging = false;
+
+function webcamArea(){
+    if(layout === "webcam") return { x: 0, y: 0, w: canvas.width, h: canvas.height };
+    if(layout === "split") return { x: 0, y: 0, w: splitX, h: canvas.height};
+    return null;
+}
+function handsArea(){
+    if(layout === "hands") return{ x: 0, y: 0, w: canvas.width, h: canvas.height };
+    if(layout === "split") return{ x: splitX, y: 0, w: canvas.width - splitX, h: canvas.height };
+    return null;
+}
+// hand point storing
+function toArea(p, a){
+    return { x: a.x + p.x * a.w, y: a.y + p.y * a.h};
+}
+// drag the divider
+window.addEventListener("mousedown", (e) => {
+    if(layout === "split" && Math.abs(e.clientX - splitX) < 12) dragging = true;
+});
+window.addEventListener("mousemove", (e) => {
+    if(dragging) splitX = Math.max(150, Math.min(canvas.width - 150, e.clientX));
+});
+window.addEventListener("mouseup", () => {
+    dragging = false;
+});
+// L cycles layout
+window.addEventListener("keydown", (e) => {
+    if(e.key === "l" || e.key === "L"){
+        layout = layout === "split" ? "hands" : layout === "hands" ? "webcam" : "split";
+    }
+});
+
+// --------tracking mem --------
+let tracked = [];
 let lastVideoTime = -1;
-let result = { landmarks: [] };
 
-// every frame: find hands and draw their points 
-function loop(){
-   if(video.readyState >= 2 && video.currentTime !== lastVideoTime){
+function updateHands(now) {
+    if(video.readyState < 2 || video.currentTime === lastVideoTime) return;
     lastVideoTime = video.currentTime;
-    result = hands.detectForVideo(video, performance.now());
-   }
-   ctx.save();
-   ctx.translate(canvas.width, 0);
-   ctx.scale(-1, 1);
-   ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-   ctx.restore();
+    const result = hands.detectForVideo(video, now);
 
-   // dim a bit
-   ctx.fillStyle = "rgba(0, 0, 0, 0.3)";
-   ctx.fillRect(0, 0, canvas.width, canvas.height);
+    result.landmarks.forEach((hand, h) => {
+        const raw = hand.map(p => ({ x: 1 - p.x, y: p.y }));
+        if(!tracked[h]){
+            tracked[h] = { pts: raw, lastSeen: now, pinching: false, ratio: 1 };
+        }
+        else{
+            tracked[h].pts = tracked[h].pts.map((old, i) => ({
+                x: old.x + (raw[i].x - old.x) * SMOOTHING,
+                y: old.y + (raw[i].y - old.y) * SMOOTHING
+            }));
+            tracked[h].lastSeen = now;
+        }
+        const t = tracked[h];
+        const p = t.pts;
+        t.ratio = Math.hypot(p[4].x - p[8].x, p[4].y - p[8].y) /
+          (Math.hypot(p[0].x - p[9].x, p[0].y - p[9].y) || 1);
 
-   for(const hand of result.landmarks){
-    // all 21 postions into the scren
-    const pts = hand.map(p => ({
-        x: (1 - p.x) * canvas.width, 
-        y: p.y * canvas.height
-    }));
-
-    // draws the bones
-    ctx.strokeStyle = "white";
-    ctx.lineWidth = 3;
-    for( const [a, b] of BONES){
-        ctx.beginPath();
-        ctx.moveTo(pts[a].x, pts[a].y);
-        ctx.lineTo(pts[b].x, pts[b].y);
-        ctx.stroke();
-    }
-    // draw the points with numbers
-    ctx.font = "12px monospace";
-    pts.forEach((p, i) => {
-        ctx.fillStyle = "cyan";
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = "yellow";
-        ctx.fillText(i, p.x + 8, p.y - 8);
+        if(!t.pinching && t.ratio < PINCH_START) t.pinching = true;
+        if(t.pinching && t.ratio > PINCH_END) t.pinching = false;
     });
-    // --------pinch detection --------
-    const thumb = pts[4];
-    const index = pts[8];
-    const pinchDist = Math.hypot(thumb.x - index.x, thumb.y - index.y);
+    tracked = tracked.filter(t => t && now - t.lastSeen < GRACE_MS);
+}
+// drawing all hands inside an area
+function drawHands(a, showNumbers){
+    const now = performance.now();
+    for ( const t of tracked){
+        const pts = t.pts.map(p => toArea(p, a));
+        const lost = now - t.lastSeen > 50;
 
-    // hand size
-    const handSize = Math.hypot(pts[0].x - pts[9].x, pts[0].y - pts[9].y);
-    const pinchRatio = pinchDist / handSize;
-    const isPinching = pinchRatio < PINCH_THRESHOLD;
+        //bones
+        ctx.strokeStyle = t.pinching ? "magenta" : (lost ? "rgba(255,255,255,0.3)" : "white");
+        ctx.lineWidth = 3;
+        for(const [i, j] of BONES){
+            ctx.beginPath();
+            ctx.moveTo(pts[i].x, pts[i].y);
+            ctx.lineTo(pts[j].x, pts[j].y);
+            ctx.stroke();
+        }
+        // points
+        ctx.font = "12px monospace";
+        pts.forEach((p, i) => {
+            ctx.fillStyle = "cyan";
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
+            ctx.fill();
+            if(showNumbers){
+                ctx.fillStyle = "yellow";
+                ctx.fillText(i, p.x + 8, p.y - 8);
+            }
+        });
+        // pinch glow
+        if(t.pinching) {
+            const mx = (pts[4].x + pts[8].x) / 2;
+            const my = (pts[4].y + pts[8].y) / 2;
+            ctx.fillStyle = "rgba(255, 0, 255, 0.6)";
+            ctx.beginPath();
+            ctx.arc(mx, my, 30, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "white";
+            ctx.font = "16px monospace";
+            ctx.fillText("PINCH!", mx + 35, my);
+        }
+      ctx.fillStyle = "white";
+      ctx.font = "14px monospace";
+      ctx.fillText("pinch ratio: " + t.ratio.toFixed(2), pts[0].x + 10, pts[0].y + 20);
 
-    if(isPinching){
-        const mx = ( thumb.x + index.x) / 2;
-        const my = (thumb.y + index.y) / 2;
-        ctx.fillStyle = "rgba(255, 0, 255, 0.6)";
-        ctx.beginPath();
-        ctx.arc(mx, my, 30, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = "white";
-        ctx.font = "16px monospace";
-        ctx.fillText("PINCH!", mx + 35, my);
     }
-    // ratio of threshold 
+}
+//-----panels-----
+function drawWebcamPanel(a){
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(a.x, a.y, a.w, a.h);
+    ctx.clip();
+    ctx.translate(a.x + a.w, a.y);
+    ctx.sclae(-1, 1);
+    ctx.drawImage(video, 0, 0, a.w, a.h);
+    ctx.restore();
+
+    ctx.fillStyle = "rgba(0, 0, 0, 0.3)";
+    ctx.fillRect(a.x, a.y, a.w, a.h);
+    drawHands(a, false);
+
     ctx.fillStyle = "white";
     ctx.font = "14px monospace";
-    ctx.fillText("pinch ratio: " + 
-    pinchRatio.toFixed(2), pts[0].x + 10, pts[0].y + 20)
-   }
-   ctx.fillStyle = "white";
-   ctx.font = "16px monospace";
-   ctx.fillText("hands found: " + result.landmarks.length + "(" + (usingGPU ? "GPU" : "CPU") + ")", 20, 30);
+    ctx.fillText("WEBCAM", a.x + 15, a.y + a.h - 20);
+}
+function drawHandsPanel(a){
+    ctx.fillStyle = "black";
+    ctx.fillRect(a.x, a.y, a.w, a.h);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(a.x, a.y, a.w, a.h);
+    ctx.clip();
+    drawHands(a, true);
+    ctx.restore();
 
-   requestAnimationFrame(loop);
+    ctx.fillStyle = "white";
+    ctx.font = "14px monospace";
+    ctx.fillText("HANDS ONLY", a.x + 15, a.y + a.h - 20);
+}
+
+// ----- main loop -----
+function loop(){
+    updateHands(performance.now());
+
+    const cam = webcamArea();
+    const hnd = handsArea();
+    if(cam) drawWebcamPanel(cam);
+    if(hnd) drawHandsPanel(hnd);
+
+    if(layout === "split"){
+        ctx.fillStyle = dragging ? "magenta" : "white";
+        ctx.fillRect(splitX - 2, 0, 4, canvas.height);
+    }
+
+    ctx.fillStyle = "white";
+    ctx.font = "16px monospace";
+    ctx.fillText("hands: " + tracked.length + "   (" + (usingGPU ? "GPU" : "CPU") + ")   [L] layout: " + layout + "   drag the bar to resize", 20, 30);
+
+    requestAnimationFrame(loop);
 }
 loop();
 </script>
