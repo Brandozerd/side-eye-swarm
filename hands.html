@@ -2,7 +2,7 @@
 <html>
 <body style="margin:0; background:black; overflow:hidden;">
 <video id="video" autoplay playsinline muted
-style="display:none;"></video>
+    style="position:absolute; width:1px; height:1px; opacity:0; pointer-events:none;"></video>
 <canvas id="c"></canvas>
 <script type="module">
 import { HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
@@ -54,7 +54,12 @@ catch(err){
 }
 
 status("model loaded, asking for camera...");
-video.srcObject = await
+video.srcObject = await navigator.mediaDevices.getUserMedia({
+    video: { width: 640, height: 480, frameRate: { ideal: 60 } }
+});
+status("camera on, starting video...");
+await video.play();
+status("video playing!");
 navigator.mediaDevices.getUserMedia({
     video: { width: 640, height: 480, frameRate: { ideal: 60}}
 });
@@ -194,7 +199,7 @@ function drawWebcamPanel(a){
     ctx.rect(a.x, a.y, a.w, a.h);
     ctx.clip();
     ctx.translate(a.x + a.w, a.y);
-    ctx.sclae(-1, 1);
+    ctx.scale(-1, 1);
     ctx.drawImage(video, 0, 0, a.w, a.h);
     ctx.restore();
 
