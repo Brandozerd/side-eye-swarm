@@ -4,6 +4,14 @@
     <video id="video" autoplay playsinline muted
         style="position:absolute; width:1px; height:1px; opacity:0; pointer-events:none;"></video>
     <canvas id="c"></canvas>
+    <script>
+        // shows any error on screen, even if the main script fails to load
+        window.addEventListener("error", (e) => {
+            document.body.insertAdjacentHTML("afterbegin",
+                "<div style='color:yellow; font:16px monospace; position:fixed; top:40px; left:10px; z-index:9;'>ERROR: " +
+                e.message + " (line " + e.lineno + ")</div>");
+        });
+    </script>
     <script type="module">
     import { HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
         const canvas = document.getElementById("c");
@@ -119,6 +127,7 @@
      let hands = null;
      let tracked = [];
      let lastVideoTime = -1;
+     let wasPinching = false;   // last frame's pinch (for the explode)
      let handsStatus = "loading hand model...";
 
      async function initHands() {
@@ -203,30 +212,13 @@
      const MIRROR_MAX_SPEED = 40;
      const MIRROR_PULL = 0.3;
      const MIRROR_FRICTION = 0.75;
-     const TRANSFER_RATE = 15;   // particles moved per frame while pointing (used next step)
+     const TRANSFER_RATE = 15;   // particles moved per frame while pointing
 
      function draw(){
         // hands: index fingertip = pointer (mouse if no hand), pinch = condense
         updateHands(performance.now());
         const pointer = tracked.length > 0 ? tracked[0].pts[8] : target;
         const pinching = tracked.some(t => t.pinching);
-        let transferText = "";
-        if(mirrorOn && tracked.length >= 2){
-            const from = tracked[0].pointing ? 0: tracked[1].pointing ? 1 : -1;
-            if(from !== -1){
-                const to = 1 - from;
-                let moved = 0;
-                for(const b of bots){
-                    if(moved >= TRANSFER_RATE)break;
-                    if(b.side % 2 === from){
-                        b.side = to;
-                        moved++;
-                    }
-                }
-                transferText = moved > 0 ? "  TRANSFER " + (from + 1) + " -> " + (to + 1)
-                : "  hand " + (from + 1) + " is empty"; 
-            }
-        }
 
         ctx.globalCompositeOperation = "source-over";
         ctx.fillStyle = "rgba(0, 0, 0, 0.2)";
@@ -243,6 +235,39 @@
     const maxSpeed = mirrorOn ? MIRROR_MAX_SPEED : MAX_SPEED;
     const friction = mirrorOn ? MIRROR_FRICTION : FRICTION;
     const wander = mirrorOn ? 0.2 : 0.6;
+
+    // explode: only on the moment a pinch STARTS in mirror mode
+    if(mirrorOn && pinching && !wasPinching){
+        const center = tracked[0].pts[9];   // middle of the palm
+        for(const b of bots){
+            const dx = b.x - center.x;
+            const dy = b.y - center.y;
+            const d = Math.hypot(dx, dy) || 1;
+            const power = 25 + Math.random() * 25;
+            b.vx += (dx / d) * power;
+            b.vy += (dy / d) * power;
+        }
+    }
+    wasPinching = pinching;
+
+    // transfer: the pointing hand slowly sends its particles to the other hand
+    let transferText = "";
+    if(mirrorOn && tracked.length >= 2){
+        const from = tracked[0].pointing ? 0 : tracked[1].pointing ? 1 : -1;
+        if(from !== -1){
+            const to = 1 - from;
+            let moved = 0;
+            for(const b of bots){
+                if(moved >= TRANSFER_RATE) break;
+                if(b.side % 2 === from){
+                    b.side = to;
+                    moved++;
+                }
+            }
+            transferText = moved > 0 ? "   TRANSFER " + (from + 1) + " -> " + (to + 1)
+                                     : "   hand " + (from + 1) + " is empty";
+        }
+    }
 
     // picks where the bot wants to go based on mode type
     for(const b of bots){
@@ -270,9 +295,10 @@
          b.vy *= friction;
 
          const speed = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
-         if(speed > maxSpeed){
-            b.vx = (b.vx / speed) * maxSpeed;
-            b.vy = (b.vy / speed) * maxSpeed;
+         const cap = maxSpeed * (mirrorOn && pinching ? 3 : 1);   // let the explosion go faster
+         if(speed > cap){
+            b.vx = (b.vx / speed) * cap;
+            b.vy = (b.vy / speed) * cap;
          }
 
          b.x += b.vx;
@@ -292,7 +318,7 @@
      let label = "mode: " + mode + "  [1] cloud  [2] condensed   [3] word  [4] hand mirror";
 
      if(mode === "word") label = "mode: word (type anything, Backspace to delete, Esc to exit): " + word;
-     ctx.fillText(label + "   |   " + handsStatus + (pinching ? "   PINCH" : ""), 20, 30);
+     ctx.fillText(label + "   |   " + handsStatus + (pinching ? "   PINCH" : "") + transferText, 20, 30);
 
      requestAnimationFrame(draw);
     }
